@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克网盘网页音轨切换
 // @namespace    local.quark.audio.tracks
-// @version      0.2.1
+// @version      0.2.2
 // @description  在夸克网盘原生底部控制栏中添加鼠标悬停展开的多音轨切换菜单
 // @match        https://pan.quark.cn/*
 // @grant        none
@@ -23,12 +23,12 @@
     const trackEvents = ['addtrack', 'removetrack', 'change'];
     const videoEvents = ['loadedmetadata', 'emptied', 'play'];
 
-    function title(t, i) {
+    function title(t) {
         const lang = (t.language || '').trim().toLowerCase();
         const name = languageNames[lang] || languageNames[lang.split('-')[0]] || lang || '未知语言';
         const raw = (t.label || '').trim();
         const label = raw && !/^(soundhandler|audiohandler|audio|sound)$/i.test(raw) ? ` · ${raw}` : '';
-        return `${name} · 音轨 ${i + 1}${label}`;
+        return `${name}${label}`;
     }
 
     function chooseVideo() {
@@ -213,7 +213,7 @@
         const shadow = host.shadowRoot;
         const current = items.findIndex(t => t.enabled);
         shadow.querySelector('.trigger').textContent = '音轨';
-        shadow.querySelector('.trigger').title = unsupported ? '浏览器音轨接口未启用' : `当前音轨：${current < 0 ? '未选择' : title(items[current], current)}`;
+        shadow.querySelector('.trigger').title = unsupported ? '浏览器音轨接口未启用' : `当前音轨：${current < 0 ? '未选择' : title(items[current])}`;
         const options = shadow.querySelector('.options');
         options.replaceChildren();
         shadow.querySelector('.status').textContent = '';
@@ -225,7 +225,7 @@
             b.type = 'button'; b.className = 'option';
             b.setAttribute('role','menuitemradio');
             b.setAttribute('aria-checked', String(t.enabled));
-            const name = document.createElement('span'); name.textContent = title(t, i);
+            const name = document.createElement('span'); name.textContent = title(t);
             const mark = document.createElement('span'); mark.className = 'mark'; mark.textContent = t.enabled ? '✓' : '';
             b.append(name, mark);
             b.addEventListener('click', () => select(i));
