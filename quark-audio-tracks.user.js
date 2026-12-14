@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克网盘网页音轨切换
 // @namespace    local.quark.audio.tracks
-// @version      0.2.3
+// @version      0.2.4
 // @description  在夸克网盘原生底部控制栏中添加鼠标悬停展开、复用原生倍速菜单样式的多音轨切换菜单
 // @match        https://pan.quark.cn/*
 // @grant        none
@@ -72,7 +72,9 @@
             #quark-audio-track-menu[hidden],#quark-audio-track-menu .menu[hidden] {display:none !important;}
             #quark-audio-track-menu .trigger {display:block;box-sizing:border-box;height:60px;min-width:42px;padding:0 16px 0 0;margin:0;border:0;line-height:60px;font:inherit;line-height:60px;font-size:12px;font-weight:400;text-align:center;white-space:nowrap;background:transparent;color:#fff;cursor:pointer;}
             #quark-audio-track-menu .trigger:focus-visible,#quark-audio-track-menu .option:focus-visible {outline:1px solid #fff;outline-offset:-2px;border-radius:6px;}
-            #quark-audio-track-menu .menu {position:absolute;top:auto;bottom:100%;left:calc(50% - 8px);transform:translateX(-50%);width:max-content;padding:0 0 10px;z-index:1030;}
+            #quark-audio-track-menu .menu {position:absolute;top:auto;bottom:calc(100% + 4px);left:calc(50% - 8px);transform:translateX(-50%);width:max-content;padding:0 0 30px;z-index:1030;}
+            /* HAR: #videoRef 顶部弹窗 padding-bottom:30px，Ant Popover offset:[0,-4]。 */
+            #quark-audio-track-menu .menu::after {content:"";position:absolute;top:100%;left:0;right:0;height:4px;}
             /* 原生类名随版本变化时，使用 HAR 中相同的值作为局部后备样式。 */
             #quark-audio-track-menu .panel {background-color:rgba(34,34,34,.95);border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.15);}
             #quark-audio-track-menu .ant-popover-inner-content {padding:6px;}
@@ -87,7 +89,7 @@
         for (const type of ['click','dblclick','pointerdown','pointerup','mousedown','mouseup','keydown','keyup']) {
             el.addEventListener(type, e => e.stopPropagation());
         }
-        // 外层菜单的透明 padding 连接按钮与弹窗，鼠标跨过间隙时不关闭。
+        // 外层菜单的透明 padding 和 4px 透明桥连接按钮与弹窗，鼠标跨过间隙时不关闭。
         el.addEventListener('pointerenter', e => {
             if (e.pointerType === 'mouse' || e.pointerType === 'pen') setOpen(true);
         });
