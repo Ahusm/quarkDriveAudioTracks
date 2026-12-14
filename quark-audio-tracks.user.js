@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克网盘网页音轨切换
 // @namespace    local.quark.audio.tracks
-// @version      0.2.4
+// @version      0.2.5
 // @description  在夸克网盘原生底部控制栏中添加鼠标悬停展开、复用原生倍速菜单样式的多音轨切换菜单
 // @match        https://pan.quark.cn/*
 // @grant        none
@@ -20,6 +20,11 @@
     };
     let video = null, tracks = null, host = null, signature = '', open = false;
     let toolbar = null, toolbarObserver = null, closeTimer = null;
+    let menuAnimation = null;
+    // Ant Popover zoom-big（夸克 4.6.11 vendor.css / vendor.js）。
+    const motionDuration = 200;
+    const motionEnter = 'cubic-bezier(.08,.82,.17,1)';
+    const motionLeave = 'cubic-bezier(.78,.14,.15,.86)';
     const trackEvents = ['addtrack', 'removetrack', 'change'];
     const videoEvents = ['loadedmetadata', 'emptied', 'play'];
 
@@ -50,13 +55,50 @@
         closeTimer = null;
     }
 
-    function setOpen(value) {
+    function stopMenuAnimation() {
+        if (!menuAnimation) return;
+        menuAnimation.onfinish = null;
+        menuAnimation.cancel();
+        menuAnimation = null;
+    }
+
+    function setOpen(value, immediate = false) {
         cancelClose();
         if (value && (!host?.isConnected || host.hidden || host.inert)) return;
+        if (!host) {open = false; return;}
+        if (open === value && !immediate) return;
+        const menu = host.querySelector('.menu');
+        const content = menu.querySelector('.ant-popover-content');
+        // 快速反向悬停时从当前画面继续动画，避免突然跳回起始状态。
+        let from = value ? {transform: 'scale(.8)', opacity: 0} : {transform: 'scale(1)', opacity: 1};
+        if (menuAnimation && !menu.hidden) {
+            const style = getComputedStyle(content);
+            from = {transform: style.transform, opacity: Number(style.opacity)};
+        }
+        stopMenuAnimation();
         open = value;
-        if (!host) return;
-        host.querySelector('.menu').hidden = !open;
         host.querySelector('.trigger').setAttribute('aria-expanded', String(open));
+        if (!open && menu.contains(document.activeElement)) document.activeElement.blur();
+        menu.inert = !open;
+        menu.setAttribute('aria-hidden', String(!open));
+        if (immediate || matchMedia('(prefers-reduced-motion: reduce)').matches || !content.animate) {
+            menu.hidden = !open;
+            return;
+        }
+        // 只缩放内容层，外层定位与透明鼠标桥保持不动。
+        menu.hidden = false;
+        const to = open ? {transform: 'scale(1)', opacity: 1} : {transform: 'scale(.8)', opacity: 0};
+        const animation = content.animate([from, to], {
+            duration: motionDuration,
+            easing: open ? motionEnter : motionLeave,
+            fill: 'both'
+        });
+        menuAnimation = animation;
+        animation.onfinish = () => {
+            if (menuAnimation !== animation) return;
+            if (!open) menu.hidden = true;
+            stopMenuAnimation();
+        };
     }
 
     function createHost() {
@@ -75,6 +117,8 @@
             #quark-audio-track-menu .menu {position:absolute;top:auto;bottom:calc(100% + 4px);left:calc(50% - 8px);transform:translateX(-50%);width:max-content;padding:0 0 30px;z-index:1030;}
             /* HAR: #videoRef 顶部弹窗 padding-bottom:30px，Ant Popover offset:[0,-4]。 */
             #quark-audio-track-menu .menu::after {content:"";position:absolute;top:100%;left:0;right:0;height:4px;}
+            /* 官方顶部弹窗以触发点为缩放中心：内容底部 + 30px padding + 4px offset。 */
+            #quark-audio-track-menu .menu > .ant-popover-content {transform-origin:50% calc(100% + 34px);}
             /* 原生类名随版本变化时，使用 HAR 中相同的值作为局部后备样式。 */
             #quark-audio-track-menu .panel {background-color:rgba(34,34,34,.95);border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.15);}
             #quark-audio-track-menu .ant-popover-inner-content {padding:6px;}
@@ -84,7 +128,7 @@
             #quark-audio-track-menu .hint,#quark-audio-track-menu .status {padding:4px 6px;max-width:180px;color:#fff;font-size:12px;white-space:normal;}
             #quark-audio-track-menu .status:empty,#quark-audio-track-menu .hint:empty {display:none;}
         </style><button type="button" class="trigger" aria-haspopup="menu" aria-expanded="false">音轨</button>
-        <div class="menu ant-popover ant-popover-placement-top Toolbar--video-popover--3KJCqhF" hidden><div class="ant-popover-content"><div class="panel ant-popover-inner"><div class="ant-popover-inner-content"><div class="options Toolbar--speed-content--3YwfEz7" role="menu"></div><div class="hint"></div><div class="status" role="status"></div></div></div></div></div>`;
+        <div class="menu ant-popover ant-popover-placement-top Toolbar--video-popover--3KJCqhF" hidden inert aria-hidden="true"><div class="ant-popover-content"><div class="panel ant-popover-inner"><div class="ant-popover-inner-content"><div class="options Toolbar--speed-content--3YwfEz7" role="menu"></div><div class="hint"></div><div class="status" role="status"></div></div></div></div></div>`;
         // 阻止操作菜单时触发夸克播放器的点击播放或快捷键。
         for (const type of ['click','dblclick','pointerdown','pointerup','mousedown','mouseup','keydown','keyup']) {
             el.addEventListener(type, e => e.stopPropagation());
@@ -154,7 +198,7 @@
         }
         visible = visible && !host.hidden && document.fullscreenElement !== video;
         if (!visible) {
-            setOpen(false);
+            setOpen(false, true);
             if (host.contains(document.activeElement)) document.activeElement.blur();
         }
         // 作为原生控制栏的子节点，自动继承其透明度动画，不再重复淡入淡出。
@@ -168,7 +212,7 @@
         const row = childWithPrefix(bar, 'Toolbar--foot-toolba-box--');
         if (!row) {
             // 找不到已知结构时不遮挡画面，等待页面重建；不回退为悬浮按钮。
-            if (host?.isConnected) {setOpen(false); host.remove();}
+            if (host?.isConnected) {setOpen(false, true); host.remove();}
             return;
         }
         if (!host) host = createHost();
@@ -176,7 +220,7 @@
         const quality = childWithPrefix(row, 'Toolbar--video-toolbar-quality--');
         const anchor = speed || quality;
         if (host.parentElement !== row || (anchor && host.nextElementSibling !== anchor)) {
-            setOpen(false);
+            setOpen(false, true);
             row.insertBefore(host, anchor || null);
         }
     }
@@ -207,7 +251,7 @@
         const unsupported = !('audioTracks' in video);
         host.hidden = !unsupported && items.length < 2;
         syncToolbar();
-        if (host.hidden) {setOpen(false); return;}
+        if (host.hidden) {setOpen(false, true); return;}
         const next = JSON.stringify([unsupported, ...items.map(t => [t.id,t.label,t.language,t.enabled])]);
         if (!force && next === signature) return;
         signature = next;
@@ -240,6 +284,7 @@
     function onChange() {refresh();}
     function detach() {
         cancelClose();
+        stopMenuAnimation();
         for (const type of trackEvents) tracks?.removeEventListener(type, onChange);
         for (const type of videoEvents) video?.removeEventListener(type, onChange);
         toolbarObserver?.disconnect(); toolbarObserver = toolbar = null;
