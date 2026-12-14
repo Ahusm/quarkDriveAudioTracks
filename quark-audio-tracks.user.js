@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         夸克网盘网页音轨切换
 // @namespace    local.quark.audio.tracks
-// @version      0.1.1
-// @description  为夸克网盘网页播放器添加随原生控制栏显隐的多音轨切换菜单
+// @version      0.2.0
+// @description  在夸克网盘原生底部控制栏中添加多音轨切换菜单
 // @match        https://pan.quark.cn/*
 // @grant        none
 // @run-at       document-idle
@@ -19,7 +19,6 @@
         ru: '俄语', rus: '俄语', und: '未知语言'
     };
     let video = null, tracks = null, host = null, signature = '', open = false;
-    let modifiedRoot = null, oldPosition = '', oldPriority = '';
     let toolbar = null, toolbarObserver = null;
     const trackEvents = ['addtrack', 'removetrack', 'change'];
     const videoEvents = ['loadedmetadata', 'emptied', 'play'];
@@ -56,22 +55,25 @@
     function createHost() {
         const el = document.createElement('div');
         el.id = 'quark-audio-track-menu';
-        el.style.cssText = 'position:absolute;top:56px;right:16px;z-index:2147483647;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .5s,visibility 0s linear .5s;';
+        el.style.cssText = 'position:relative;flex:0 0 auto;align-self:center;z-index:2;pointer-events:none;';
         el.inert = true;
         const shadow = el.attachShadow({mode: 'open'});
         shadow.innerHTML = `<style>
-            :host {font: 13px/1.5 system-ui, "Microsoft YaHei", sans-serif; color:#fff;}
-            button {font:inherit; color:inherit; cursor:pointer; border:0;}
-            .trigger {background:rgba(22,22,22,.85); border:1px solid #ffffff30; padding:7px 12px; border-radius:6px;}
-            .trigger:hover,.option:hover {background:#444;}
-            .menu {position:absolute;top:calc(100% + 6px);right:0;width:max-content;min-width:180px;max-width:min(320px,75vw);max-height:50vh;overflow:auto;background:rgba(25,25,25,.96);border:1px solid #ffffff30;border-radius:8px;padding:5px;box-shadow:0 5px 22px #0006;}
+            :host {display:block;box-sizing:border-box;color:#fff;font-family:inherit;font-size:12px;line-height:1.5;}
+            :host([hidden]) {display:none !important;}
+            * {box-sizing:border-box;}
+            button {font-family:inherit;color:inherit;cursor:pointer;border:0;}
+            .trigger {display:block;height:32px;min-width:42px;padding:0 8px;margin-right:8px;line-height:32px;font-size:12px;font-weight:400;text-align:center;white-space:nowrap;background:transparent;}
+            .trigger:hover,.trigger[aria-expanded="true"] {color:#ddd;}
+            .trigger:focus-visible,.option:focus-visible {outline:1px solid #fff;outline-offset:-2px;border-radius:6px;}
+            .menu {position:absolute;bottom:calc(100% + 16px);left:50%;transform:translateX(-50%);width:max-content;min-width:112px;max-width:min(300px,65vw);max-height:min(50vh,340px);overflow:auto;background:rgba(34,34,34,.95);border-radius:10px;padding:6px;color:#fff;font-size:14px;font-weight:400;line-height:1.5;}
             .menu[hidden] {display:none;}
-            .heading,.hint {padding:6px 9px;color:#bbb;font-size:12px;}
-            .option {display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;padding:8px 9px;border-radius:4px;overflow-wrap:anywhere;}
-            .option[aria-checked="true"] {color:#85b7ff;}
-            .mark {margin-left:auto;flex-shrink:0;}
-            .status {padding:6px 9px;color:#f4c78b;font-size:12px;}
-            .status:empty {display:none;}
+            .heading,.hint {padding:4px 8px;color:#bbb;font-size:12px;white-space:normal;}
+            .option {display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:32px;text-align:center;background:transparent;padding:5px 8px;margin:0 0 4px;border-radius:6px;font-size:14px;overflow-wrap:anywhere;}
+            .option:hover,.option[aria-checked="true"] {background:rgba(255,255,255,.2);}
+            .mark {flex-shrink:0;}
+            .status {padding:6px 8px;color:#f4c78b;font-size:12px;}
+            .status:empty,.hint:empty {display:none;}
         </style><button type="button" class="trigger" aria-haspopup="menu" aria-expanded="false">音轨</button>
         <div class="menu" hidden><div class="heading">音轨选择</div><div class="options" role="menu"></div><div class="hint"></div><div class="status" role="status"></div></div>`;
         // 阻止操作菜单时触发夸克播放器的点击播放或快捷键。
@@ -85,11 +87,19 @@
         return el;
     }
 
-    // 夸克 4.6.11 的自定义工具栏：#videoRef，显示时添加
-    // Toolbar--video-toolbar-show--<hash>。不用 Video.js 自带的 userActive 状态。
+    // 夸克 4.6.11 的真实 React 控制栏：#videoRef > foot-toolba-box。
+    // 使用 CSS Modules 类名前缀兼容哈希变化，不改动 React 内部状态或原有控件。
     function findToolbar() {
         const root = video?.closest('#videoContainer, .video-container');
-        return root?.querySelector('#videoRef') || null;
+        const bar = root?.querySelector('#videoRef') || null;
+        const fs = document.fullscreenElement;
+        if (fs && (!bar || !fs.contains(bar))) return null;
+        return bar;
+    }
+
+    function childWithPrefix(parent, prefix) {
+        return Array.from(parent?.children || []).find(el =>
+            Array.from(el.classList).some(c => c.startsWith(prefix))) || null;
     }
 
     function syncToolbar() {
@@ -106,7 +116,7 @@
             } else toolbarObserver = null;
         }
         let visible = false;
-        if (toolbar?.isConnected && !toolbar.hidden && toolbar.getAttribute('aria-hidden') !== 'true') {
+        if (toolbar?.isConnected && toolbar.contains(host) && !toolbar.hidden && toolbar.getAttribute('aria-hidden') !== 'true') {
             const classes = Array.from(toolbar.classList);
             const known = classes.some(c => /^Toolbar--video-toolbar--/.test(c));
             const style = getComputedStyle(toolbar);
@@ -120,40 +130,27 @@
             setOpen(false);
             host.shadowRoot.activeElement?.blur();
         }
-        // 隐藏时立即停止交互，视觉上与原生工具栏使用相同的淡出时间。
+        // 作为原生控制栏的子节点，自动继承其透明度动画，不再重复淡入淡出。
         host.inert = !visible;
         host.style.pointerEvents = visible ? 'auto' : 'none';
-        host.style.transition = visible ? 'opacity .5s, visibility 0s' : 'opacity .5s, visibility 0s linear .5s';
-        host.style.visibility = visible ? 'visible' : 'hidden';
-        host.style.opacity = visible ? '1' : '0';
-    }
-
-    function restoreRoot() {
-        if (modifiedRoot && modifiedRoot.style.getPropertyValue('position') === 'relative' && !modifiedRoot.style.getPropertyPriority('position')) {
-            if (oldPosition) modifiedRoot.style.setProperty('position', oldPosition, oldPriority);
-            else modifiedRoot.style.removeProperty('position');
-        }
-        modifiedRoot = null;
     }
 
     function place() {
         if (!video) return;
-        const fs = document.fullscreenElement;
-        // 原生 video 元素自身全屏时，HTML 兄弟节点无法覆盖在它上方。
-        if (fs === video) {if (host) host.hidden = true; return;}
-        const player = video.closest('.video-js') || video.parentElement;
-        const root = fs && fs.contains(video) && (!player || !fs.contains(player)) ? fs : player;
-        if (!root) return;
+        const bar = findToolbar();
+        const row = childWithPrefix(bar, 'Toolbar--foot-toolba-box--');
+        if (!row) {
+            // 找不到已知结构时不遮挡画面，等待页面重建；不回退为悬浮按钮。
+            if (host?.isConnected) {setOpen(false); host.remove();}
+            return;
+        }
         if (!host) host = createHost();
-        if (host.parentElement !== root) {
-            restoreRoot();
-            if (getComputedStyle(root).position === 'static') {
-                modifiedRoot = root;
-                oldPosition = root.style.getPropertyValue('position');
-                oldPriority = root.style.getPropertyPriority('position');
-                root.style.setProperty('position', 'relative');
-            }
-            root.appendChild(host);
+        const speed = childWithPrefix(row, 'Toolbar--video-toolbar-speed--');
+        const quality = childWithPrefix(row, 'Toolbar--video-toolbar-quality--');
+        const anchor = speed || quality;
+        if (host.parentElement !== row || (anchor && host.nextElementSibling !== anchor)) {
+            setOpen(false);
+            row.insertBefore(host, anchor || null);
         }
     }
 
@@ -178,7 +175,7 @@
         if (!video) return;
         place();
         if (!host) return;
-        if (document.fullscreenElement === video) {syncToolbar(); return;}
+        if (!host.isConnected || document.fullscreenElement === video) {syncToolbar(); return;}
         const items = Array.from(tracks || []);
         const unsupported = !('audioTracks' in video);
         host.hidden = !unsupported && items.length < 2;
@@ -189,13 +186,14 @@
         signature = next;
         const shadow = host.shadowRoot;
         const current = items.findIndex(t => t.enabled);
-        shadow.querySelector('.trigger').textContent = unsupported ? '音轨：未启用' : `音轨 ${current < 0 ? '—' : current + 1}/${items.length} ▾`;
+        shadow.querySelector('.trigger').textContent = '音轨';
+        shadow.querySelector('.trigger').title = unsupported ? '浏览器音轨接口未启用' : `当前音轨：${current < 0 ? '未选择' : title(items[current], current)}`;
         const options = shadow.querySelector('.options');
         options.replaceChildren();
         shadow.querySelector('.status').textContent = '';
         shadow.querySelector('.hint').textContent = unsupported
             ? '请开启浏览器实验性 Web 平台功能并重启。'
-            : '语言按文件元数据标注，同名音轨请试听区分。';
+            : '';
         items.forEach((t, i) => {
             const b = document.createElement('button');
             b.type = 'button'; b.className = 'option';
@@ -214,7 +212,7 @@
         for (const type of trackEvents) tracks?.removeEventListener(type, onChange);
         for (const type of videoEvents) video?.removeEventListener(type, onChange);
         toolbarObserver?.disconnect(); toolbarObserver = toolbar = null;
-        host?.remove(); restoreRoot();
+        host?.remove();
         video = tracks = host = null; signature = ''; open = false;
     }
     function tick() {
