@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         夸克网盘网页音轨切换
 // @namespace    local.quark.audio.tracks
-// @version      0.1.0
-// @description  为夸克网盘网页播放器添加原生多音轨切换菜单
+// @version      0.1.1
+// @description  为夸克网盘网页播放器添加随原生控制栏显隐的多音轨切换菜单
 // @match        https://pan.quark.cn/*
 // @grant        none
 // @run-at       document-idle
@@ -20,6 +20,7 @@
     };
     let video = null, tracks = null, host = null, signature = '', open = false;
     let modifiedRoot = null, oldPosition = '', oldPriority = '';
+    let toolbar = null, toolbarObserver = null;
     const trackEvents = ['addtrack', 'removetrack', 'change'];
     const videoEvents = ['loadedmetadata', 'emptied', 'play'];
 
@@ -55,7 +56,8 @@
     function createHost() {
         const el = document.createElement('div');
         el.id = 'quark-audio-track-menu';
-        el.style.cssText = 'position:absolute;top:56px;right:16px;z-index:2147483647;pointer-events:auto;';
+        el.style.cssText = 'position:absolute;top:56px;right:16px;z-index:2147483647;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .5s,visibility 0s linear .5s;';
+        el.inert = true;
         const shadow = el.attachShadow({mode: 'open'});
         shadow.innerHTML = `<style>
             :host {font: 13px/1.5 system-ui, "Microsoft YaHei", sans-serif; color:#fff;}
@@ -81,6 +83,49 @@
             if (e.key === 'Escape') {setOpen(false); shadow.querySelector('.trigger').focus();}
         });
         return el;
+    }
+
+    // 夸克 4.6.11 的自定义工具栏：#videoRef，显示时添加
+    // Toolbar--video-toolbar-show--<hash>。不用 Video.js 自带的 userActive 状态。
+    function findToolbar() {
+        const root = video?.closest('#videoContainer, .video-container');
+        return root?.querySelector('#videoRef') || null;
+    }
+
+    function syncToolbar() {
+        if (!host) return;
+        const next = findToolbar();
+        if (next !== toolbar) {
+            toolbarObserver?.disconnect();
+            toolbar = next;
+            if (toolbar) {
+                toolbarObserver = new MutationObserver(syncToolbar);
+                toolbarObserver.observe(toolbar, {
+                    attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']
+                });
+            } else toolbarObserver = null;
+        }
+        let visible = false;
+        if (toolbar?.isConnected && !toolbar.hidden && toolbar.getAttribute('aria-hidden') !== 'true') {
+            const classes = Array.from(toolbar.classList);
+            const known = classes.some(c => /^Toolbar--video-toolbar--/.test(c));
+            const style = getComputedStyle(toolbar);
+            const shown = known
+                ? classes.some(c => /^Toolbar--video-toolbar-show--/.test(c))
+                : Number(style.opacity) > 0.05;
+            visible = shown && style.display !== 'none' && style.visibility !== 'hidden';
+        }
+        visible = visible && !host.hidden && document.fullscreenElement !== video;
+        if (!visible) {
+            setOpen(false);
+            host.shadowRoot.activeElement?.blur();
+        }
+        // 隐藏时立即停止交互，视觉上与原生工具栏使用相同的淡出时间。
+        host.inert = !visible;
+        host.style.pointerEvents = visible ? 'auto' : 'none';
+        host.style.transition = visible ? 'opacity .5s, visibility 0s' : 'opacity .5s, visibility 0s linear .5s';
+        host.style.visibility = visible ? 'visible' : 'hidden';
+        host.style.opacity = visible ? '1' : '0';
     }
 
     function restoreRoot() {
@@ -132,10 +177,12 @@
     function refresh(force = false) {
         if (!video) return;
         place();
-        if (!host || document.fullscreenElement === video) return;
+        if (!host) return;
+        if (document.fullscreenElement === video) {syncToolbar(); return;}
         const items = Array.from(tracks || []);
         const unsupported = !('audioTracks' in video);
         host.hidden = !unsupported && items.length < 2;
+        syncToolbar();
         if (host.hidden) {setOpen(false); return;}
         const next = JSON.stringify([unsupported, ...items.map(t => [t.id,t.label,t.language,t.enabled])]);
         if (!force && next === signature) return;
@@ -166,6 +213,7 @@
     function detach() {
         for (const type of trackEvents) tracks?.removeEventListener(type, onChange);
         for (const type of videoEvents) video?.removeEventListener(type, onChange);
+        toolbarObserver?.disconnect(); toolbarObserver = toolbar = null;
         host?.remove(); restoreRoot();
         video = tracks = host = null; signature = ''; open = false;
     }
