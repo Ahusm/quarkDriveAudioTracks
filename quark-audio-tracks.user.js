@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         夸克网盘网页音轨切换
 // @namespace    local.quark.audio.tracks
-// @version      0.2.0
-// @description  在夸克网盘原生底部控制栏中添加多音轨切换菜单
+// @version      0.2.1
+// @description  在夸克网盘原生底部控制栏中添加鼠标悬停展开的多音轨切换菜单
 // @match        https://pan.quark.cn/*
 // @grant        none
 // @run-at       document-idle
@@ -19,7 +19,7 @@
         ru: '俄语', rus: '俄语', und: '未知语言'
     };
     let video = null, tracks = null, host = null, signature = '', open = false;
-    let toolbar = null, toolbarObserver = null;
+    let toolbar = null, toolbarObserver = null, closeTimer = null;
     const trackEvents = ['addtrack', 'removetrack', 'change'];
     const videoEvents = ['loadedmetadata', 'emptied', 'play'];
 
@@ -45,7 +45,14 @@
         })[0] || null;
     }
 
+    function cancelClose() {
+        if (closeTimer !== null) clearTimeout(closeTimer);
+        closeTimer = null;
+    }
+
     function setOpen(value) {
+        cancelClose();
+        if (value && (!host?.isConnected || host.hidden || host.inert)) return;
         open = value;
         if (!host) return;
         host.shadowRoot.querySelector('.menu').hidden = !open;
@@ -66,7 +73,8 @@
             .trigger {display:block;height:32px;min-width:42px;padding:0 8px;margin-right:8px;line-height:32px;font-size:12px;font-weight:400;text-align:center;white-space:nowrap;background:transparent;}
             .trigger:hover,.trigger[aria-expanded="true"] {color:#ddd;}
             .trigger:focus-visible,.option:focus-visible {outline:1px solid #fff;outline-offset:-2px;border-radius:6px;}
-            .menu {position:absolute;bottom:calc(100% + 16px);left:50%;transform:translateX(-50%);width:max-content;min-width:112px;max-width:min(300px,65vw);max-height:min(50vh,340px);overflow:auto;background:rgba(34,34,34,.95);border-radius:10px;padding:6px;color:#fff;font-size:14px;font-weight:400;line-height:1.5;}
+            .menu {position:absolute;bottom:100%;left:50%;transform:translateX(-50%);width:max-content;min-width:112px;max-width:min(300px,65vw);padding-bottom:16px;}
+            .panel {max-height:min(50vh,340px);overflow:auto;background:rgba(34,34,34,.95);border-radius:10px;padding:6px;color:#fff;font-size:14px;font-weight:400;line-height:1.5;}
             .menu[hidden] {display:none;}
             .heading,.hint {padding:4px 8px;color:#bbb;font-size:12px;white-space:normal;}
             .option {display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:32px;text-align:center;background:transparent;padding:5px 8px;margin:0 0 4px;border-radius:6px;font-size:14px;overflow-wrap:anywhere;}
@@ -75,12 +83,30 @@
             .status {padding:6px 8px;color:#f4c78b;font-size:12px;}
             .status:empty,.hint:empty {display:none;}
         </style><button type="button" class="trigger" aria-haspopup="menu" aria-expanded="false">音轨</button>
-        <div class="menu" hidden><div class="heading">音轨选择</div><div class="options" role="menu"></div><div class="hint"></div><div class="status" role="status"></div></div>`;
+        <div class="menu" hidden><div class="panel"><div class="heading">音轨选择</div><div class="options" role="menu"></div><div class="hint"></div><div class="status" role="status"></div></div></div>`;
         // 阻止操作菜单时触发夸克播放器的点击播放或快捷键。
         for (const type of ['click','dblclick','pointerdown','pointerup','mousedown','mouseup','keydown','keyup']) {
             el.addEventListener(type, e => e.stopPropagation());
         }
-        shadow.querySelector('.trigger').addEventListener('click', () => setOpen(!open));
+        // 外层菜单的透明 padding 连接按钮与弹窗，鼠标跨过间隙时不关闭。
+        el.addEventListener('pointerenter', e => {
+            if (e.pointerType === 'mouse' || e.pointerType === 'pen') setOpen(true);
+        });
+        el.addEventListener('pointerleave', e => {
+            if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+            cancelClose();
+            closeTimer = setTimeout(() => {
+                if (host === el) setOpen(false);
+            }, 180);
+        });
+        // 保留点击、键盘和触屏操作；鼠标点击已展开的按钮不会意外收起。
+        let lastPointerType = '';
+        const trigger = shadow.querySelector('.trigger');
+        trigger.addEventListener('pointerdown', e => {lastPointerType = e.pointerType;});
+        trigger.addEventListener('click', e => {
+            setOpen(e.detail === 0 || lastPointerType === 'touch' ? !open : true);
+            lastPointerType = '';
+        });
         shadow.addEventListener('keydown', e => {
             if (e.key === 'Escape') {setOpen(false); shadow.querySelector('.trigger').focus();}
         });
@@ -209,6 +235,7 @@
 
     function onChange() {refresh();}
     function detach() {
+        cancelClose();
         for (const type of trackEvents) tracks?.removeEventListener(type, onChange);
         for (const type of videoEvents) video?.removeEventListener(type, onChange);
         toolbarObserver?.disconnect(); toolbarObserver = toolbar = null;
