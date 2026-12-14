@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         夸克网盘网页音轨切换
 // @namespace    local.quark.audio.tracks
-// @version      0.2.2
-// @description  在夸克网盘原生底部控制栏中添加鼠标悬停展开的多音轨切换菜单
+// @version      0.2.3
+// @description  在夸克网盘原生底部控制栏中添加鼠标悬停展开、复用原生倍速菜单样式的多音轨切换菜单
 // @match        https://pan.quark.cn/*
 // @grant        none
 // @run-at       document-idle
@@ -55,8 +55,8 @@
         if (value && (!host?.isConnected || host.hidden || host.inert)) return;
         open = value;
         if (!host) return;
-        host.shadowRoot.querySelector('.menu').hidden = !open;
-        host.shadowRoot.querySelector('.trigger').setAttribute('aria-expanded', String(open));
+        host.querySelector('.menu').hidden = !open;
+        host.querySelector('.trigger').setAttribute('aria-expanded', String(open));
     }
 
     function createHost() {
@@ -64,26 +64,25 @@
         el.id = 'quark-audio-track-menu';
         el.style.cssText = 'position:relative;flex:0 0 auto;align-self:center;z-index:2;pointer-events:none;';
         el.inert = true;
-        const shadow = el.attachShadow({mode: 'open'});
+        // 夸克 4.6.11 原生倍速菜单使用 Ant Popover + Toolbar CSS Modules。
+        // 使用普通 DOM，让网页原生样式直接生效；只补充定位、显隐及无障碍样式。
+        const shadow = el;
         shadow.innerHTML = `<style>
-            :host {display:block;box-sizing:border-box;color:#fff;font-family:inherit;font-size:12px;line-height:1.5;}
-            :host([hidden]) {display:none !important;}
-            * {box-sizing:border-box;}
-            button {font-family:inherit;color:inherit;cursor:pointer;border:0;}
-            .trigger {display:block;height:32px;min-width:42px;padding:0 8px;margin-right:8px;line-height:32px;font-size:12px;font-weight:400;text-align:center;white-space:nowrap;background:transparent;}
-            .trigger:hover,.trigger[aria-expanded="true"] {color:#ddd;}
-            .trigger:focus-visible,.option:focus-visible {outline:1px solid #fff;outline-offset:-2px;border-radius:6px;}
-            .menu {position:absolute;bottom:100%;left:50%;transform:translateX(-50%);width:max-content;min-width:112px;max-width:min(300px,65vw);padding-bottom:16px;}
-            .panel {max-height:min(50vh,340px);overflow:auto;background:rgba(34,34,34,.95);border-radius:10px;padding:6px;color:#fff;font-size:14px;font-weight:400;line-height:1.5;}
-            .menu[hidden] {display:none;}
-            .heading,.hint {padding:4px 8px;color:#bbb;font-size:12px;white-space:normal;}
-            .option {display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:32px;text-align:center;background:transparent;padding:5px 8px;margin:0 0 4px;border-radius:6px;font-size:14px;overflow-wrap:anywhere;}
-            .option:hover,.option[aria-checked="true"] {background:rgba(255,255,255,.2);}
-            .mark {flex-shrink:0;}
-            .status {padding:6px 8px;color:#f4c78b;font-size:12px;}
-            .status:empty,.hint:empty {display:none;}
+            #quark-audio-track-menu {display:block;box-sizing:border-box;color:#fff;font-family:inherit;font-size:12px;line-height:1.5;}
+            #quark-audio-track-menu[hidden],#quark-audio-track-menu .menu[hidden] {display:none !important;}
+            #quark-audio-track-menu .trigger {display:block;box-sizing:border-box;height:60px;min-width:42px;padding:0 16px 0 0;margin:0;border:0;line-height:60px;font:inherit;line-height:60px;font-size:12px;font-weight:400;text-align:center;white-space:nowrap;background:transparent;color:#fff;cursor:pointer;}
+            #quark-audio-track-menu .trigger:focus-visible,#quark-audio-track-menu .option:focus-visible {outline:1px solid #fff;outline-offset:-2px;border-radius:6px;}
+            #quark-audio-track-menu .menu {position:absolute;top:auto;bottom:100%;left:calc(50% - 8px);transform:translateX(-50%);width:max-content;padding:0 0 10px;z-index:1030;}
+            /* 原生类名随版本变化时，使用 HAR 中相同的值作为局部后备样式。 */
+            #quark-audio-track-menu .panel {background-color:rgba(34,34,34,.95);border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.15);}
+            #quark-audio-track-menu .ant-popover-inner-content {padding:6px;}
+            #quark-audio-track-menu .options {width:88px;text-align:center;font-size:14px;color:#fff;font-weight:400;user-select:none;max-height:min(50vh,340px);overflow:auto;}
+            #quark-audio-track-menu .option {margin:0 0 6px;height:32px;line-height:32px;cursor:pointer;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+            #quark-audio-track-menu .option[aria-checked="true"] {background-color:hsla(0,0%,100%,.2);border-radius:6px;}
+            #quark-audio-track-menu .hint,#quark-audio-track-menu .status {padding:4px 6px;max-width:180px;color:#fff;font-size:12px;white-space:normal;}
+            #quark-audio-track-menu .status:empty,#quark-audio-track-menu .hint:empty {display:none;}
         </style><button type="button" class="trigger" aria-haspopup="menu" aria-expanded="false">音轨</button>
-        <div class="menu" hidden><div class="panel"><div class="heading">音轨选择</div><div class="options" role="menu"></div><div class="hint"></div><div class="status" role="status"></div></div></div>`;
+        <div class="menu ant-popover ant-popover-placement-top Toolbar--video-popover--3KJCqhF" hidden><div class="ant-popover-content"><div class="panel ant-popover-inner"><div class="ant-popover-inner-content"><div class="options Toolbar--speed-content--3YwfEz7" role="menu"></div><div class="hint"></div><div class="status" role="status"></div></div></div></div></div>`;
         // 阻止操作菜单时触发夸克播放器的点击播放或快捷键。
         for (const type of ['click','dblclick','pointerdown','pointerup','mousedown','mouseup','keydown','keyup']) {
             el.addEventListener(type, e => e.stopPropagation());
@@ -154,7 +153,7 @@
         visible = visible && !host.hidden && document.fullscreenElement !== video;
         if (!visible) {
             setOpen(false);
-            host.shadowRoot.activeElement?.blur();
+            if (host.contains(document.activeElement)) document.activeElement.blur();
         }
         // 作为原生控制栏的子节点，自动继承其透明度动画，不再重复淡入淡出。
         host.inert = !visible;
@@ -193,7 +192,7 @@
             refresh(true);
         } catch (e) {
             refresh(true);
-            if (host) host.shadowRoot.querySelector('.status').textContent = `切换失败：${e.message}`;
+            if (host) host.querySelector('.status').textContent = `切换失败：${e.message}`;
         }
     }
 
@@ -210,7 +209,7 @@
         const next = JSON.stringify([unsupported, ...items.map(t => [t.id,t.label,t.language,t.enabled])]);
         if (!force && next === signature) return;
         signature = next;
-        const shadow = host.shadowRoot;
+        const shadow = host;
         const current = items.findIndex(t => t.enabled);
         shadow.querySelector('.trigger').textContent = '音轨';
         shadow.querySelector('.trigger').title = unsupported ? '浏览器音轨接口未启用' : `当前音轨：${current < 0 ? '未选择' : title(items[current])}`;
@@ -221,14 +220,17 @@
             ? '请开启浏览器实验性 Web 平台功能并重启。'
             : '';
         items.forEach((t, i) => {
-            const b = document.createElement('button');
-            b.type = 'button'; b.className = 'option';
+            const b = document.createElement('p');
+            b.className = 'option' + (t.enabled ? ' Toolbar--active--jfuE-3s' : '');
+            b.tabIndex = 0;
             b.setAttribute('role','menuitemradio');
             b.setAttribute('aria-checked', String(t.enabled));
-            const name = document.createElement('span'); name.textContent = title(t);
-            const mark = document.createElement('span'); mark.className = 'mark'; mark.textContent = t.enabled ? '✓' : '';
-            b.append(name, mark);
+            b.textContent = title(t);
+            b.title = title(t);
             b.addEventListener('click', () => select(i));
+            b.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') {e.preventDefault(); select(i);}
+            });
             options.appendChild(b);
         });
     }
