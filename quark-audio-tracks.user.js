@@ -3,6 +3,7 @@
 // @namespace    local.quark.audio.tracks
 // @version      0.2.6
 // @description  在夸克网盘原生底部控制栏中添加鼠标悬停展开、复用原生倍速菜单样式的多音轨切换菜单
+// @license      GPL-3.0-only
 // @match        https://pan.quark.cn/*
 // @grant        none
 // @run-at       document-idle
