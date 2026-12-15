@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克网盘网页音轨切换
 // @namespace    local.quark.audio.tracks
-// @version      0.2.5
+// @version      0.2.6
 // @description  在夸克网盘原生底部控制栏中添加鼠标悬停展开、复用原生倍速菜单样式的多音轨切换菜单
 // @match        https://pan.quark.cn/*
 // @grant        none
@@ -225,20 +225,105 @@
         }
     }
 
-    function select(index) {
-        if (!tracks || !tracks[index]) return;
+
+    // Persist only successful, explicit changes; never store audio or signed URLs.
+    const AUDIO_MEMORY_KEY = 'quarkDriveAudioTracks:choices:v1';
+    const AUDIO_MEMORY_LIMIT = 1000;
+    let audioMemoryContext = null;
+    const currentFid = () => (location.hash.match(/\/video\/([\da-f]{32})(?:[/?#]|$)/i)?.[1] || '').toLowerCase();
+    const trackIdentity = t => [t.id, t.language, t.label, t.kind].map(v => String(v ?? '').trim());
+    const trackSignature = list => JSON.stringify(Array.from(list || [], trackIdentity));
+    const selectedOnly = (list, index) => Array.from(list).every((t, i) => !!t.enabled === (i === index));
+    function loadAudioChoices() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(AUDIO_MEMORY_KEY) || '{}');
+            return Object.fromEntries(Object.entries(raw || {}).filter(([fid, r]) =>
+                /^[a-f0-9]{32}$/.test(fid) && Array.isArray(r?.track) && r.track.length === 4 &&
+                r.track.every(v => typeof v === 'string') && Number.isFinite(r.at))
+                .sort((a,b) => b[1].at - a[1].at).slice(0, AUDIO_MEMORY_LIMIT));
+        } catch { return {}; }
+    }
+    function rememberAudioChoice(fid, track) {
+        if (!/^[a-f0-9]{32}$/.test(fid)) return;
+        try {
+            const choices = loadAudioChoices();
+            choices[fid] = {track: trackIdentity(track), at: Date.now()};
+            const latest = Object.entries(choices).sort((a,b) => b[1].at - a[1].at)
+                .slice(0, AUDIO_MEMORY_LIMIT);
+            localStorage.setItem(AUDIO_MEMORY_KEY, JSON.stringify(Object.fromEntries(latest)));
+        } catch { /* Storage unavailable: switching still works. */ }
+    }
+    function matchAudioChoice(list, saved) {
+        if (!Array.isArray(saved) || saved.length !== 4) return -1;
+        const items = Array.from(list || [], trackIdentity);
+        const sameMetadata = t => t.slice(1).every((v,i) => v === saved[i+1]);
+        const matches = items.map((t,i) => sameMetadata(t) ? i : -1).filter(i => i >= 0);
+        const exact = matches.filter(i => !!saved[0] && items[i][0] === saved[0]);
+        if (exact.length === 1) return exact[0];
+        // Never fall back to the index; ambiguous metadata is not a match.
+        const meaningful = (saved[1] && saved[1] !== 'und') ||
+            (saved[2] && !/^(soundhandler|audiohandler|audio|sound)$/i.test(saved[2]));
+        return matches.length === 1 && meaningful ? matches[0] : -1;
+    }
+    function syncAudioMemory(restore = true) {
+        const fid = currentFid();
+        if (!video || !fid) { audioMemoryContext = null; return null; }
+        const source = video.currentSrc || '';
+        const old = audioMemoryContext;
+        const sameMedia = old && old.video === video && old.source === source && old.tracks === tracks;
+        if (!sameMedia || old.fid !== fid) {
+            audioMemoryContext = {fid, video, source, tracks, done:false, attempted:null,
+                stable:null, waiting:!!sameMedia, sawEmpty:!!(sameMedia && old.sawEmpty)};
+        }
+        const state = audioMemoryContext;
+        if (state.waiting || !source || video.readyState < 1 || !tracks || tracks.length < 2) return null;
+        if (!restore || state.done) return state;
+        const sig = trackSignature(tracks);
+        // Track lists may populate asynchronously. Require two stable polling observations.
+        if (state.stable !== sig) {state.stable = sig; return state;}
+        if (state.attempted === sig) return state;
+        state.attempted = sig;
+        const saved = loadAudioChoices()[fid];
+        if (!saved) return state;
+        const index = matchAudioChoice(tracks, saved.track);
+        if (index >= 0 && (selectedOnly(tracks, index) || select(index, false, tracks[index]))) state.done = true;
+        return state;
+    }
+    function audioMemoryMediaEvent(e) {
+        const s = audioMemoryContext;
+        if (!s || e?.currentTarget !== s.video) return;
+        if (e.type === 'emptied') {
+            s.waiting = true; s.sawEmpty = true; s.done = false; s.attempted = s.stable = null;
+        } else if (e.type === 'loadedmetadata' && s.sawEmpty) {
+            // The same video element can be reused for another file.
+            if (s.fid === currentFid()) {s.waiting = false; s.sawEmpty = false;}
+        }
+    }
+    function select(index, manual = true, expected = null) {
+        if (!tracks || !tracks[index] || (expected && tracks[index] !== expected)) return false;
+        const before = manual ? syncAudioMemory(false) : null;
+        if (before) before.done = true;
+        const target = tracks[index];
+        const changed = !selectedOnly(tracks, index);
         try {
             // 先启用目标，再关闭其余音轨，避免暂时没有启用音轨。
             tracks[index].enabled = true;
             for (let i = 0; i < tracks.length; i++) {
                 if (i !== index) tracks[i].enabled = false;
             }
-            if (!tracks[index].enabled) throw new Error('浏览器未接受音轨切换');
-            setOpen(false);
+            if (!selectedOnly(tracks, index)) throw new Error('浏览器未接受音轨切换');
+            if (manual && changed && before && before === audioMemoryContext &&
+                before.fid === currentFid() && before.video === video &&
+                before.source === video.currentSrc && before.tracks === tracks && video.audioTracks === tracks && tracks[index] === target) {
+                rememberAudioChoice(before.fid, target);
+            }
+            if (manual) setOpen(false);
             refresh(true);
+            return true;
         } catch (e) {
             refresh(true);
-            if (host) host.querySelector('.status').textContent = `切换失败：${e.message}`;
+            if (host && manual) host.querySelector('.status').textContent = `切换失败：${e.message}`;
+            return false;
         }
     }
 
@@ -273,15 +358,15 @@
             b.setAttribute('aria-checked', String(t.enabled));
             b.textContent = title(t);
             b.title = title(t);
-            b.addEventListener('click', () => select(i));
+            b.addEventListener('click', e => { if (e.isTrusted) select(i, true, t); });
             b.addEventListener('keydown', e => {
-                if (e.key === 'Enter' || e.key === ' ') {e.preventDefault(); select(i);}
+                if (e.key === 'Enter' || e.key === ' ') {e.preventDefault(); if (e.isTrusted) select(i, true, t);}
             });
             options.appendChild(b);
         });
     }
 
-    function onChange() {refresh();}
+    function onChange(e) {audioMemoryMediaEvent(e); refresh();}
     function detach() {
         cancelClose();
         stopMenuAnimation();
@@ -290,6 +375,7 @@
         toolbarObserver?.disconnect(); toolbarObserver = toolbar = null;
         host?.remove();
         video = tracks = host = null; signature = ''; open = false;
+        audioMemoryContext = null;
     }
     function tick() {
         const next = chooseVideo();
@@ -304,6 +390,7 @@
             for (const type of trackEvents) tracks?.addEventListener(type, onChange);
             signature = '';
         }
+        syncAudioMemory();
         refresh();
     }
     document.addEventListener('fullscreenchange', tick);
