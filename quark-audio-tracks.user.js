@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克网盘网页音轨切换
 // @namespace    local.quark.audio.tracks
-// @version      0.2.6
+// @version      0.2.7
 // @description  在夸克网盘原生底部控制栏中添加鼠标悬停展开、复用原生倍速菜单样式的多音轨切换菜单
 // @license      GPL-3.0-only
 // @match        https://pan.quark.cn/*
@@ -335,22 +335,27 @@
         if (!host.isConnected || document.fullscreenElement === video) {syncToolbar(); return;}
         const items = Array.from(tracks || []);
         const unsupported = !('audioTracks' in video);
-        host.hidden = !unsupported && items.length < 2;
         syncToolbar();
-        if (host.hidden) {setOpen(false, true); return;}
         const next = JSON.stringify([unsupported, ...items.map(t => [t.id,t.label,t.language,t.enabled])]);
         if (!force && next === signature) return;
         signature = next;
         const shadow = host;
         const current = items.findIndex(t => t.enabled);
-        shadow.querySelector('.trigger').textContent = '音轨';
-        shadow.querySelector('.trigger').title = unsupported ? '浏览器音轨接口未启用' : `当前音轨：${current < 0 ? '未选择' : title(items[current])}`;
+        const hint = unsupported
+            ? '请开启浏览器实验性 Web 平台功能并重启。'
+            : items.length === 0 ? '暂未检测到音轨'
+            : items.length === 1 ? '当前只有一个音轨，无需切换'
+            : '';
+        const trigger = shadow.querySelector('.trigger');
+        trigger.textContent = '音轨';
+        trigger.title = unsupported
+            ? '浏览器音轨接口未启用'
+            : hint || `当前音轨：${current < 0 ? '未选择' : title(items[current])}`;
         const options = shadow.querySelector('.options');
         options.replaceChildren();
         shadow.querySelector('.status').textContent = '';
-        shadow.querySelector('.hint').textContent = unsupported
-            ? '请开启浏览器实验性 Web 平台功能并重启。'
-            : '';
+        shadow.querySelector('.hint').textContent = hint;
+        if (unsupported || items.length < 2) return;
         items.forEach((t, i) => {
             const b = document.createElement('p');
             b.className = 'option' + (t.enabled ? ' Toolbar--active--jfuE-3s' : '');
